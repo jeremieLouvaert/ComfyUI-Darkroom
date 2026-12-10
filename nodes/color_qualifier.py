@@ -226,7 +226,9 @@ class ColorQualifier:
                           abs(luminance_adjust) > 0.5)
 
         def qualify(img):
-            h, s, l = rgb_to_hsl(img)
+            has_alpha = img.shape[-1] > 3
+            rgb = img[..., :3] if has_alpha else img
+            h, s, l = rgb_to_hsl(rgb)
 
             # Build qualifier matte
             hue_mask = _soft_range(h, hue_center, hue_width, hue_softness, wrap=360.0)
@@ -270,16 +272,18 @@ class ColorQualifier:
 
                 result = hsl_to_rgb(h_new, s_new, l_new)
                 result = result.clamp(0.0, 1.0)
-                out = blend(img, result, strength)
+                out = blend(rgb, result, strength)
             else:
-                out = img
+                out = rgb
 
-            # Matte preview rides along as channels 3..5 so one device pass returns both
+            # Matte preview rides along as the last 3 channels so one device pass returns both
             matte_vis = torch.stack([matte, matte, matte], dim=-1)
+            if has_alpha:
+                return torch.cat([out, img[..., 3:], matte_vis], dim=-1)
             return torch.cat([out, matte_vis], dim=-1)
 
         both = run_on_device(qualify, image)
-        return (both[..., :3].contiguous(), both[..., 3:].contiguous())
+        return (both[..., :-3].contiguous(), both[..., -3:].contiguous())
 
 
 NODE_CLASS_MAPPINGS = {"DarkroomColorQualifier": ColorQualifier}

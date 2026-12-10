@@ -297,6 +297,23 @@ def _norm_invcdf(u):
 # Public entry: render grain on an (H, W, C) image tensor
 # ---------------------------------------------------------------------------
 
+def _default_device():
+    try:
+        from .gpu_color import device as gc_device
+        return gc_device()
+    except Exception:
+        pass
+    try:
+        import comfy.model_management as mm
+        return mm.get_torch_device()
+    except Exception:
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
 def render_film_grain(img, grain_size, radius_variation, strength,
                       color_grain, n_samples, filter_sigma, seed,
                       device=None):
@@ -313,7 +330,7 @@ def render_film_grain(img, grain_size, radius_variation, strength,
     Returns (H, W, C) float32 tensor in [0, 1].
     """
     if device is None:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = _default_device()
     img = img.to(device=device, dtype=torch.float32)
     H, W, C = img.shape
 

@@ -35,7 +35,27 @@ def device():
         import comfy.model_management as mm
         return mm.get_torch_device()
     except Exception:
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
+def _is_oom(exc):
+    if isinstance(exc, torch.cuda.OutOfMemoryError):
+        return True
+    if isinstance(exc, RuntimeError):
+        msg = str(exc).lower()
+        return "out of memory" in msg or "mps backend out of memory" in msg
+    return False
+
+
+def _empty_cache(dev):
+    if dev.type == "cuda":
+        torch.cuda.empty_cache()
+    elif dev.type == "mps" and hasattr(torch, "mps"):
+        torch.mps.empty_cache()
 
 
 def _run(fn, image, dev):
@@ -53,13 +73,17 @@ def run_on_device(fn, image):
     dev = device()
     try:
         return _run(fn, image, dev)
-    except torch.cuda.OutOfMemoryError:
-        torch.cuda.empty_cache()
+    except Exception as e:
+        if not _is_oom(e):
+            raise
+        _empty_cache(dev)
     print("[Darkroom] GPU out of memory, retrying one image at a time")
     try:
         return torch.cat([_run(fn, image[i:i + 1], dev) for i in range(image.shape[0])], 0)
-    except torch.cuda.OutOfMemoryError:
-        torch.cuda.empty_cache()
+    except Exception as e:
+        if not _is_oom(e) or dev.type == "cpu":
+            raise
+        _empty_cache(dev)
     print("[Darkroom] GPU out of memory, falling back to CPU")
     return _run(fn, image, torch.device("cpu"))
 

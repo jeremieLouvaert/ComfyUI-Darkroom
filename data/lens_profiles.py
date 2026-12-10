@@ -14,7 +14,7 @@ Lens Distortion, and Lens Profile nodes.
 """
 
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 from .nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
-from . import server_routes  # registers /darkroom/list_dir and /darkroom/mkdir
-from . import grading_preset_routes  # registers /darkroom/grading_presets
+from . import server_routes  # noqa: F401  registers /darkroom/list_dir and /darkroom/mkdir
+from . import grading_preset_routes  # noqa: F401  registers /darkroom/grading_presets
 from . import pixel_bridge  # registers /darkroom/pixels and /darkroom/lut (live scopes)
 pixel_bridge.install(NODE_CLASS_MAPPINGS)
 

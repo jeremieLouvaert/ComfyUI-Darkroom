@@ -10,7 +10,6 @@ This two-curve interaction is what gives cinema its unique character.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
 
 from .color_stocks import CurveParams
 

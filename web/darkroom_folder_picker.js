@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 const STYLE_ID = "darkroom-folder-picker-styles";
 
@@ -164,13 +165,13 @@ async function fetchList(path, extensions, scope) {
     if (path) params.set("path", path);
     params.set("scope", scope === "write" ? "write" : "read");
     if (extensions && extensions.length) params.set("extensions", extensions.join(","));
-    const resp = await fetch(`/darkroom/list_dir?${params.toString()}`);
+    const resp = await api.fetchApi(`/darkroom/list_dir?${params.toString()}`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return await resp.json();
 }
 
 async function createDir(path) {
-    const resp = await fetch("/darkroom/mkdir", {
+    const resp = await api.fetchApi("/darkroom/mkdir", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path }),
@@ -184,7 +185,7 @@ async function createDir(path) {
 
 async function fetchPins() {
     try {
-        const resp = await fetch("/darkroom/pins");
+        const resp = await api.fetchApi("/darkroom/pins");
         if (!resp.ok) return [];
         const data = await resp.json();
         return Array.isArray(data?.pins) ? data.pins : [];
@@ -194,7 +195,7 @@ async function fetchPins() {
 }
 
 async function addPin(path, name) {
-    const resp = await fetch("/darkroom/pins", {
+    const resp = await api.fetchApi("/darkroom/pins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path, name }),
@@ -205,7 +206,7 @@ async function addPin(path, name) {
 
 async function removePin(path) {
     const params = new URLSearchParams({ path });
-    const resp = await fetch(`/darkroom/pins?${params.toString()}`, { method: "DELETE" });
+    const resp = await api.fetchApi(`/darkroom/pins?${params.toString()}`, { method: "DELETE" });
     const data = await resp.json().catch(() => ({}));
     return Array.isArray(data?.pins) ? data.pins : [];
 }
@@ -651,7 +652,7 @@ async function syncLooksForBrand(node) {
     }
 
     try {
-        const resp = await fetch(`/darkroom/camera_looks?brand=${encodeURIComponent(brand)}`);
+        const resp = await api.fetchApi(`/darkroom/camera_looks?brand=${encodeURIComponent(brand)}`);
         const data = await resp.json();
         let looks = Array.isArray(data?.looks) ? data.looks : [];
         if (!looks.length) looks = [LOOK_PLACEHOLDER];

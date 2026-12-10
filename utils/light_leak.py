@@ -131,18 +131,23 @@ def _warp_noise_torch(H, W, scale_px, seed, octaves, device):
     from scipy.ndimage import zoom
 
     rng = np.random.default_rng((int(seed) * 7919 + 13) & 0x7FFFFFFF)
-    acc = torch.zeros(H, W, device=device, dtype=torch.float64)
+    work_dtype = torch.float32 if torch.device(device).type == "mps" else torch.float64
+    np_dtype = np.float32 if work_dtype == torch.float32 else np.float64
+    acc = torch.zeros(H, W, device=device, dtype=work_dtype)
     amp, total = 1.0, 0.0
+
+    def _to_t(a):
+        return torch.as_tensor(np.ascontiguousarray(a, dtype=np_dtype), device=device, dtype=work_dtype)
+
     for o in range(max(1, int(octaves))):
         sc = max(scale_px / (2 ** o), 2.0)
         gh, gw = max(2, int(H / sc) + 2), max(2, int(W / sc) + 2)
         g = rng.random((gh, gw))
         M0 = zoom(np.eye(gh), (H / gh + 1e-9, 1.0), order=3, mode="nearest")
         M1 = zoom(np.eye(gw), (1.0, W / gw + 1e-9), order=3, mode="nearest")
-        t = lambda a: torch.as_tensor(a, device=device, dtype=torch.float64)
-        up = (t(M0) @ t(g) @ t(M1))[:H, :W]
+        up = (_to_t(M0) @ _to_t(g) @ _to_t(M1))[:H, :W]
         if up.shape != (H, W):
-            pad = torch.zeros(H, W, device=device, dtype=torch.float64)
+            pad = torch.zeros(H, W, device=device, dtype=work_dtype)
             pad[:up.shape[0], :up.shape[1]] = up
             up = pad
         acc += amp * up

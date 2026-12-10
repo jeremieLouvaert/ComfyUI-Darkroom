@@ -60,12 +60,14 @@ class ClarityTextureDehaze:
             return (image,)
 
         def one(img):
-            """One image (H, W, 3) on the device: same steps as the numpy original."""
-            result = img.clone()
-            h, w = img.shape[:2]
+            """One image (H, W, C) on the device: same steps as the numpy original."""
+            has_alpha = img.shape[-1] > 3
+            rgb = img[..., :3] if has_alpha else img
+            result = rgb.clone()
+            h, w = rgb.shape[:2]
 
             # All three tools operate via luminance to avoid color shifts
-            lum = luminance_rec709(img)
+            lum = luminance_rec709(rgb)
 
             # --- Clarity: large-scale local contrast ---
             if abs(clarity) > 0.5:
@@ -102,7 +104,10 @@ class ClarityTextureDehaze:
                     haze_amount = abs(dehaze_amount)
                     result = result * (1.0 - haze_amount * 0.5) + result.mean() * haze_amount * 0.5
 
-            return blend(img, result.clamp(0.0, 1.0), strength)
+            out = blend(rgb, result.clamp(0.0, 1.0), strength)
+            if has_alpha:
+                return torch.cat([out, img[..., 3:]], dim=-1)
+            return out
 
         # per image: the dehaze statistics (brightest pixels, mean) are per image
         return (run_on_device(lambda x: torch.stack([one(i) for i in x], 0), image),)

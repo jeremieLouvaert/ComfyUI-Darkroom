@@ -5,7 +5,6 @@ The .cube format is universal — works in DaVinci Resolve, Premiere Pro, Photos
 Capture One, FCPX, and any tool that supports 3D LUTs.
 """
 
-import os
 import numpy as np
 
 from ..utils.lut import image_to_lut_3d, write_cube_file

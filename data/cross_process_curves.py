@@ -9,7 +9,6 @@ C-41 in E-6: negative film in slide chemistry → muted, orange/amber cast
 """
 
 from dataclasses import dataclass
-from typing import Tuple
 
 from .color_stocks import CurveParams
 

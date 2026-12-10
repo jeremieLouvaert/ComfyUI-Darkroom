@@ -43,14 +43,16 @@ class Histogram:
     CATEGORY = "AKURATE/Darkroom/Scopes"
 
     def execute(self, image, mode, width, height, log_scale):
-        # ComfyUI IMAGE: (B, H, W, C). Score only the first image in the batch.
-        arr = image[0].detach().cpu().numpy().astype(np.float32)
-        arr = np.clip(arr, 0.0, 1.0)
-        scope = render_histogram(
-            arr, mode=mode, width=int(width), height=int(height),
-            log_scale=bool(log_scale),
-        )
-        out = torch.from_numpy(scope[None, ...])
+        # ComfyUI IMAGE: (B, H, W, C). Render one scope per frame in the batch.
+        batch = image.detach().cpu().numpy()
+        scopes = []
+        for i in range(batch.shape[0]):
+            arr = np.clip(batch[i, ..., :3].astype(np.float32), 0.0, 1.0)
+            scopes.append(render_histogram(
+                arr, mode=mode, width=int(width), height=int(height),
+                log_scale=bool(log_scale),
+            ))
+        out = torch.from_numpy(np.stack(scopes, axis=0))
         return (out,)
 
 

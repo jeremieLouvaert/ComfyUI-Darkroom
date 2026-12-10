@@ -14,6 +14,7 @@ proofing). The CMYK separation here is the naive stylize separation, no ICC.
 import numpy as np
 
 from ..utils.color import luminance_rec709, blend
+from ..utils import gpu_color as gc
 from ..utils.image import tensor_to_numpy_batch, numpy_batch_to_tensor
 
 
@@ -134,11 +135,11 @@ def _screen(coverage, angle_deg, lines, supersample, long_edge, flip=False, dot_
 
     # Dot pitch in px. Floor at 3px so dots never go sub-pixel (visibility floor).
     p = max(float(long_edge) / float(lines), 3.0)
-    two_pi_over_p = (2.0 * np.pi) / p
+    two_pi_over_p = float((2.0 * np.pi) / p)
 
     theta = np.deg2rad(float(angle_deg))
-    cos_t = np.cos(theta)
-    sin_t = np.sin(theta)
+    cos_t = float(np.cos(theta))
+    sin_t = float(np.sin(theta))
 
     # ss× finer pixel coordinate grid. Subpixel centers map back to output pixels
     # in contiguous ss×ss blocks, so a simple reshape+mean is the box average.
@@ -148,8 +149,8 @@ def _screen(coverage, angle_deg, lines, supersample, long_edge, flip=False, dot_
 
     try:
         import torch
-        if torch.cuda.is_available():
-            dev = torch.device("cuda")
+        dev = gc.device()
+        if dev.type != "cpu":
             cov_t = torch.from_numpy(np.ascontiguousarray(coverage, dtype=np.float32)).to(dev)
             # Upsample coverage to the ss× grid by nearest (repeat on both axes).
             cov_up = cov_t.repeat_interleave(ss, dim=0).repeat_interleave(ss, dim=1)

@@ -21,11 +21,10 @@ Every existing ComfyUI motion-blur node applies one angle to the whole frame.
 """
 
 import numpy as np
-import torch
 
 from ..utils.image import tensor_to_numpy_batch, numpy_batch_to_tensor
 from ..utils.long_exposure import (shake_path, integrate_auto, band_shares,
-                                   TREMOR_HZ, DRIFT_BAND, TREMOR_BAND)
+                                   DRIFT_BAND, TREMOR_BAND)
 
 
 class LongExposure:

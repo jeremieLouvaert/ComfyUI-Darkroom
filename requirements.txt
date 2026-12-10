@@ -3,3 +3,4 @@ opensimplex>=0.4
 rawpy>=0.18
 exifread>=3.0
 Pillow>=9.0
+opencv-python>=4.8.0

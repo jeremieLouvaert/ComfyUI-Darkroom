@@ -46,8 +46,9 @@ def _correlate_axis(x, kernel, radius, axis):
     else:
         L = flat.shape[-1] + k.numel() - 1
         nfft = 1 << (L - 1).bit_length()
-        fx = torch.fft.rfft(flat.double(), nfft)
-        fk = torch.fft.rfft(k.double().flip(0), nfft)                    # correlation = conv with flipped kernel
+        fft_dtype = torch.float32 if flat.device.type == "mps" else torch.float64
+        fx = torch.fft.rfft(flat.to(fft_dtype), nfft)
+        fk = torch.fft.rfft(k.to(fft_dtype).flip(0), nfft)               # correlation = conv with flipped kernel
         full = torch.fft.irfft(fx * fk, nfft)[..., :L]
         out = full[..., k.numel() - 1:k.numel() - 1 + n].to(x.dtype)
     return out.reshape(*lead, n).movedim(-1, axis)

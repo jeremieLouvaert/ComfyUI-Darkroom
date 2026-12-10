@@ -24,8 +24,6 @@ Attribution: algorithm implementations from rajawski/gradia (MIT).
 
 from __future__ import annotations
 
-import numpy as np
-
 from ..utils.color import blend
 from ..utils.image import tensor_to_numpy_batch, numpy_batch_to_tensor
 from ..utils.colormatch import (

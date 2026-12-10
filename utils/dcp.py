@@ -12,6 +12,7 @@ Pure Python + numpy. No DNG SDK, no OCIO, no OpenImageIO.
 import os
 import re
 import struct
+import sys
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -56,7 +57,18 @@ _TYPE_SIZES = {
     TYPE_RATIONAL: 8, TYPE_SRATIONAL: 8, TYPE_FLOAT: 4, TYPE_DOUBLE: 8,
 }
 
-ADOBE_STANDARD_DIR = r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Adobe Standard"
+if sys.platform == "darwin":
+    _MAC_CAMERA_PROFILES = [
+        "/Library/Application Support/Adobe/CameraRaw/CameraProfiles",
+        os.path.expanduser("~/Library/Application Support/Adobe/CameraRaw/CameraProfiles"),
+    ]
+    _ADOBE_STANDARD_DIRS = [
+        os.path.join(p, "Adobe Standard") for p in _MAC_CAMERA_PROFILES
+    ] + _MAC_CAMERA_PROFILES
+    ADOBE_STANDARD_DIR = _ADOBE_STANDARD_DIRS[0]
+else:
+    ADOBE_STANDARD_DIR = r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Adobe Standard"
+    _ADOBE_STANDARD_DIRS = [ADOBE_STANDARD_DIR]
 
 # Camera Look DCP search roots. Each root contains per-body subfolders
 # (e.g. "Canon EOS 5D Mark IV/") with one .dcp per look. Priority order:
@@ -72,10 +84,15 @@ ADOBE_STANDARD_DIR = r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Adobe Stand
 _PKG_DCP_LOOKS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "dcp_looks"
 )
-_ADOBE_LOOKS_DIRS = [
-    r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Camera",
-    r"C:\Program Files\Adobe\Adobe Lightroom Classic\Resources\CameraProfiles\Camera",
-]
+if sys.platform == "darwin":
+    _ADOBE_LOOKS_DIRS = [
+        os.path.join(p, "Camera") for p in _MAC_CAMERA_PROFILES
+    ] + _MAC_CAMERA_PROFILES
+else:
+    _ADOBE_LOOKS_DIRS = [
+        r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Camera",
+        r"C:\Program Files\Adobe\Adobe Lightroom Classic\Resources\CameraProfiles\Camera",
+    ]
 
 try:
     import folder_paths as _comfy_folder_paths
@@ -805,37 +822,47 @@ def find_camera_look_dcp(make, model, look_name):
     return None
 
 
-def find_adobe_standard_dcp(make, model, root=ADOBE_STANDARD_DIR):
+def find_adobe_standard_dcp(make, model, root=None):
     """
     Case-insensitive directory scan for "{Make} {Model} Adobe Standard.dcp".
     Handles Adobe's inconsistent capitalisation across brands.
     """
-    if not os.path.isdir(root):
-        return None
     make_clean = (make or "").strip()
     model_clean = (model or "").strip()
     if not model_clean:
         return None
-    try:
-        entries = os.listdir(root)
-    except OSError:
-        return None
+
+    if root is None:
+        roots = _ADOBE_STANDARD_DIRS
+    elif isinstance(root, (list, tuple)):
+        roots = root
+    else:
+        roots = [root]
 
     target = f"{make_clean} {model_clean} adobe standard.dcp".lower()
-    for fn in entries:
-        if fn.lower() == target:
-            return os.path.join(root, fn)
-
     model_lower = model_clean.lower()
-    for fn in entries:
-        low = fn.lower()
-        if low.endswith(" adobe standard.dcp") and model_lower in low:
-            return os.path.join(root, fn)
-
     target_no_make = f"{model_clean} adobe standard.dcp".lower()
-    for fn in entries:
-        if fn.lower() == target_no_make:
-            return os.path.join(root, fn)
+
+    for search_root in roots:
+        if not os.path.isdir(search_root):
+            continue
+        try:
+            entries = os.listdir(search_root)
+        except OSError:
+            continue
+
+        for fn in entries:
+            if fn.lower() == target:
+                return os.path.join(search_root, fn)
+
+        for fn in entries:
+            low = fn.lower()
+            if low.endswith(" adobe standard.dcp") and model_lower in low:
+                return os.path.join(search_root, fn)
+
+        for fn in entries:
+            if fn.lower() == target_no_make:
+                return os.path.join(search_root, fn)
 
     return None
 
@@ -1076,7 +1103,6 @@ def _hsv_to_rgb_torch(hsv):
     q = v * (1.0 - s * f)
     t = v * (1.0 - s * (1.0 - f))
 
-    zero = torch.zeros_like(v)
     # Use gather-style selection via stacked candidates per sextant.
     r_opts = torch.stack([v, q, p, p, t, v], dim=-1)
     g_opts = torch.stack([t, v, v, q, p, p], dim=-1)
@@ -1103,7 +1129,7 @@ def _build_hsv_table_tensor(table_np, device):
     if V == 1:
         padded = np.concatenate([padded, padded[:, :, :1]], axis=2)
     # Reorder to (3, V_eff, S_eff, H_eff) for grid_sample
-    t = torch.from_numpy(padded).to(device)                    # (H+1, S_eff, V_eff, 3)
+    t = torch.from_numpy(np.ascontiguousarray(padded, dtype=np.float32)).to(device)  # (H+1, S_eff, V_eff, 3)
     t = t.permute(3, 2, 1, 0).contiguous().unsqueeze(0)        # (1, 3, V, S, H+1)
     return t
 
@@ -1115,7 +1141,6 @@ def _apply_hsv_table_torch(img_hsv, table_tensor, dims_original, encoding=0):
     dims_original: (H_div, S_div, V_div) — *pre-pad* dimensions, used for normalization
     """
     H_div, S_div, V_div = dims_original
-    device = img_hsv.device
 
     h = img_hsv[..., 0]
     s = img_hsv[..., 1]
@@ -1219,6 +1244,23 @@ def _apply_dcp_torch(img_linear_np, profile, illuminant_weight, device):
     return rgb.clamp_min(0.0).cpu().numpy().astype(np.float32)
 
 
+def _torch_device():
+    try:
+        from .gpu_color import device as gc_device
+        return gc_device()
+    except Exception:
+        pass
+    try:
+        import comfy.model_management as mm
+        return mm.get_torch_device()
+    except Exception:
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
 # --- Top-level applier ----------------------------------------------------
 
 def apply_dcp(img_linear, profile, illuminant_weight=1.0):
@@ -1245,14 +1287,14 @@ def apply_dcp(img_linear, profile, illuminant_weight=1.0):
     if not (profile.has_hsm or profile.has_lut or profile.has_tone_curve):
         return img_linear
 
-    # Prefer the torch GPU path on CUDA — ~100x faster than numpy on a
-    # 50 MP image. Falls back to numpy if torch is unavailable or CUDA
-    # is missing.
+    # Prefer the torch GPU path (CUDA/MPS) — ~100x faster than numpy on a
+    # 50 MP image. Falls back to numpy if torch is unavailable, running on
+    # CPU (--cpu), or if the GPU path errors.
     if _HAS_TORCH:
         try:
-            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            if device.type == "cuda":
-                return _apply_dcp_torch(img_linear, profile, illuminant_weight, device)
+            dev = _torch_device()
+            if dev.type != "cpu":
+                return _apply_dcp_torch(img_linear, profile, illuminant_weight, dev)
         except Exception as ex:
             print(f"[Darkroom DCP] torch path failed ({ex}), falling back to numpy")
 

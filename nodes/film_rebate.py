@@ -314,7 +314,6 @@ def _geom_120(src_w, src_h, six_nine):
 
 def _draw_120(draw, g, rebate_rgb, bg_rgb, stock_name, frame_number, edge_print_intensity):
     S = SS
-    pm = g["px_per_mm"] * S
     cw, ch = g["canvas_w"] * S, g["canvas_h"] * S
     draw.rectangle([0, 0, cw, ch], fill=rebate_rgb)
     if edge_print_intensity > 0:

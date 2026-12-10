@@ -4,7 +4,6 @@ Outputs a neutral identity lattice image — connect your Darkroom chain after t
 then feed the result into LUT Export to bake a .cube file.
 """
 
-import numpy as np
 import torch
 
 from ..utils.lut import generate_identity_lut

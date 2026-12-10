@@ -58,11 +58,11 @@ def write_cube_file(filepath, lut_3d, size, title="Darkroom Grade"):
     """
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     with open(filepath, 'w') as f:
-        f.write(f"# Created by ComfyUI-Darkroom (AKURATE)\n")
+        f.write("# Created by ComfyUI-Darkroom (AKURATE)\n")
         f.write(f"TITLE \"{title}\"\n")
         f.write(f"LUT_3D_SIZE {size}\n")
-        f.write(f"DOMAIN_MIN 0.0 0.0 0.0\n")
-        f.write(f"DOMAIN_MAX 1.0 1.0 1.0\n\n")
+        f.write("DOMAIN_MIN 0.0 0.0 0.0\n")
+        f.write("DOMAIN_MAX 1.0 1.0 1.0\n\n")
 
         for b_idx in range(size):
             for g_idx in range(size):

@@ -21,10 +21,8 @@ Procedural only. No scan plates: the commercial leak packs forbid redistribution
 "whether modified or not", and procedural is the house default anyway.
 """
 
-import numpy as np
 import torch
 
-from ..utils.image import tensor_to_numpy_batch
 from ..utils import gpu_color as gc
 from ..utils.light_leak import leak_field_torch, WARP_SCALE_FLOOR
 
@@ -148,13 +146,10 @@ class DarkroomLightLeak:
         edge, corner = _resolve_origin(mode, leak_from)
         csrc = COLOUR_KEY.get(colour_source, "base path")
 
-        images = tensor_to_numpy_batch(image)
-
         if strength <= 0.0:
             print("[Darkroom] Light Leak: strength 0, passthrough")
-            empty = [np.zeros(im.shape[:2], dtype=np.float32) for im in images]
-            return (image, torch.cat([torch.from_numpy(m).unsqueeze(0)
-                                      for m in empty], dim=0))
+            b, h, w = image.shape[0], image.shape[1], image.shape[2]
+            return (image, torch.zeros((b, h, w), dtype=torch.float32))
 
         print(f"[Darkroom] Light Leak: type={mode}, from={leak_from}, "
               f"strength={strength}, falloff={falloff}, colour={csrc}, "

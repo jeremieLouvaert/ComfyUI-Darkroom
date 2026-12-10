@@ -4,7 +4,7 @@
 
 Color grading and film emulation for ComfyUI: 59 nodes, 161 film stocks, 35 spectral neg×print LUTs, 102 lens profiles, reference-driven Color Match, colorist scopes, a full CMYK print workflow, zero API costs.
 
-The most complete color toolset in the ComfyUI ecosystem: physics-based film emulation, DaVinci Resolve-level color grading, Camera Raw processing, optical simulation, LUT export, ACES color management, and magazine-ready CMYK print output. Everything runs locally, no external dependencies.
+The most complete color toolset in the ComfyUI ecosystem: physics-based film emulation, DaVinci Resolve-level color grading, Camera Raw processing, optical simulation, LUT export, ACES color management, and magazine-ready CMYK print output. Everything runs locally, with no external APIs or model downloads.
 
 ## Nodes
 
@@ -82,7 +82,7 @@ RAW Load can apply Adobe `.dcp` profiles: per-body color calibration (`Adobe Sta
 
 1. **`ComfyUI/models/camera_profiles/<Make Model>/`**: drop user-installed packs here. Respects `extra_model_paths.yaml`. Example: `ComfyUI/models/camera_profiles/Fujifilm X-T5/Fujifilm X-T5 Camera VELVIA.dcp`.
 2. **`ComfyUI-Darkroom/data/dcp_looks/`**: reserved for profiles bundled with the pack.
-3. **Adobe install paths** (auto-discovered if Camera Raw / Lightroom is installed on the same machine): `C:/ProgramData/Adobe/CameraRaw/CameraProfiles/Camera/` and the Lightroom Classic resources equivalent.
+3. **Adobe install paths** (auto-discovered if Camera Raw / Lightroom is installed on the same machine): on Windows, `C:/ProgramData/Adobe/CameraRaw/CameraProfiles/Camera/` and the Lightroom Classic resources equivalent; on macOS, `/Library/Application Support/Adobe/CameraRaw/CameraProfiles/` and `~/Library/Application Support/Adobe/CameraRaw/CameraProfiles/`.
 
 **What ships with Adobe:** Camera Look profiles for Canon, Nikon, Sony, Panasonic, Olympus, Pentax, and others (Camera Standard / Landscape / Portrait / Faithful / Neutral / Monochrome, etc.). If you have Camera Raw or Lightroom installed, these work with zero setup.
 
@@ -191,10 +191,10 @@ LUT Identity ─► lattice ──┤                                           
 A 3D LUT is a per-pixel color lookup. It has no idea about neighboring pixels. So only nodes that transform each pixel independently can be baked:
 
 **Allowed in the bake chain:**
-Film Stock (Color), Film Stock (B&W), Print Stock, Cross Process, Reciprocity Failure, Spectral B&W (Ortho/Pan), White Balance, Exposure & Tone, HSL Selective, Vibrance, Tone Curve, Lift Gamma Gain, OkLab Color, Log Wheels, 3-Way Color Balance, Hue vs Hue, Hue vs Sat, Lum vs Sat, Sat vs Sat, Color Warper, Color Space Transform, ACES Tonemap, LUT Apply.
+Film Stock (Color), Film Stock (B&W), Spectral Film Stock, Print Stock, Cross Process, Reciprocity Failure, Spectral B&W (Ortho/Pan), White Balance, Exposure & Tone, HSL Selective, Vibrance, Tone Curve, Lift Gamma Gain, OkLab Color, Log Wheels, 3-Way Color Balance, Hue vs Hue, Hue vs Sat, Lum vs Sat, Sat vs Sat, Color Warper, Color Space Transform, ACES Tonemap, LUT Apply.
 
-**NOT allowed in the bake chain** (they use pixel neighborhoods and will corrupt the lattice):
-Film Grain, Film Grain Pro, Halftone, Adjacency Acutance, Sabattier, Halation, Film Damage, Light Leak, Clarity / Texture / Dehaze, Sharpening Pro, Noise Reduction, Skin Tone Uniformity, Color Qualifier (partial, uses local masks), Auto White Balance (content-adaptive, estimates the illuminant per image), Chromatic Aberration, Vignette, Lens Distortion, Perspective Correct, Lens Profile.
+**NOT allowed in the bake chain** (they use pixel neighborhoods, change canvas size, or depend on full-image statistics and will corrupt the lattice):
+Film Grain, Film Grain Pro, Film Rebate, Halftone, Adjacency Acutance, Sabattier, Halation, Film Damage, Light Leak, Clarity / Texture / Dehaze, Sharpening Pro, Noise Reduction, Skin Tone Uniformity, Color Qualifier (partial, uses local masks), Auto White Balance (content-adaptive, estimates the illuminant per image), Color Match (Reference) (computes whole-image color statistics), Chromatic Aberration, Vignette, Lens Distortion, Perspective Correct, Lens Profile, Long Exposure, Water Refraction.
 
 If you want spatial effects on your final image, apply them to `graded_photo` **after** Extract, not inside the bake chain.
 
@@ -238,12 +238,17 @@ Restart ComfyUI. All 59 nodes appear under **AKURATE/Darkroom/** with subcategor
 
 - **scipy** (>= 1.10.0): spline interpolation, Gaussian filters, FFT convolution
 - **opensimplex** (>= 0.4): high-quality simplex noise for film grain
+- **rawpy** (>= 0.18): camera RAW decoding via LibRaw (RAW Load)
+- **exifread** (>= 3.0): EXIF metadata parsing (RAW Load / RAW Metadata Split)
+- **Pillow** (>= 9.0): scope rendering, film rebate borders, and CMYK ICC transforms (LittleCMS)
+- **opencv-python** (>= 4.8.0): LAB color-space conversion for Color Match (Reference)
 
 Optional:
-- **POT** (`pip install POT`): enables the Kantorovich method on Color Match. Reinhard / Wasserstein / Forgy all work without it.
+- **scikit-learn**: enables the Forgy method on Color Match (already installed in most ComfyUI environments).
+- **POT** (`pip install POT`): enables the Kantorovich method on Color Match. Reinhard and Wasserstein work without either optional package.
 - **colour-science** + **numba**: only required to *regenerate* Spectral Film Stock LUTs via `tools/bake_spectral_luts.py`. Consumers who install via Comfy Registry or git clone receive the pre-baked LUTs and never run the baker.
 
-No API keys. No GPU required. Pure numpy/scipy computation (Histogram + Vectorscope render via PIL, CMYK nodes use PIL.ImageCms / LittleCMS).
+No API keys. No GPU required (CPU fallback is built in; PyTorch GPU acceleration runs automatically on CUDA and Apple Silicon MPS when available).
 
 ## Architecture
 
@@ -252,7 +257,7 @@ All processing happens in **linear light** (sRGB gamma removed before processing
 - **Strength slider** (0-1): non-destructive blending with original
 - **Batch processing**: handles ComfyUI's multi-image batches
 - **Preset + override**: presets provide instant results, sliders fine-tune
-- **GPU acceleration**: since 1.28.0 the colour-grading and film-stock nodes (24 of them: film stocks, HSL and hue/sat curves, tone curve, colour wheels, qualifier, LUT and colour-space nodes) run their whole pipeline on the GPU, typically 15-80x faster than before on a 24 MP image (a median of about 35x). Output is unchanged to within half an 8-bit code value. Without a GPU, or with ComfyUI's `--cpu`, the same code runs multithreaded on the CPU.
+- **GPU acceleration**: 34 nodes (including all 27 torch-ported color grading, film stock, raw, and tone-curve nodes, plus Film Grain Pro, Film Damage, Light Leak, Halftone, Long Exposure, Water Refraction, and RAW Load DCP/gamma) run on ComfyUI's active GPU device (CUDA or Apple Silicon MPS), typically 15-80x faster than CPU on a 24 MP image (a median of about 35x). Output is unchanged to within half an 8-bit code value. Without a GPU, or with ComfyUI's `--cpu`, the same code runs on the CPU.
 
 Colour film looks from the Capture One Film Styles pack (MIT) are baked by Capture One itself into LUTs (see docs/film-stock-c1-derivation.md); the other stocks use published Kodak/Fuji/Ilford technical data sheets. Lens profiles measured from real optical characteristics.
 

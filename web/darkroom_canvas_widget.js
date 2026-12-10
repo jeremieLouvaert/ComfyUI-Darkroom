@@ -182,7 +182,11 @@ export function registerCanvasNode(nodeTypeName, extensionName, makeController, 
       const orig = nodeType.prototype.onNodeCreated;
       nodeType.prototype.onNodeCreated = function () {
         const r = orig ? orig.apply(this, arguments) : undefined;
-        const attach = () => attachCanvasController(this, makeController(this), opts);
+        const attach = () => {
+          if (this._darkroomCanvasAttached) return true;
+          if (opts && opts.requireWidget && !findWidget(this, opts.requireWidget)) return false;
+          return attachCanvasController(this, makeController(this), opts);
+        };
         if (!attach()) setTimeout(attach, 0);
         return r;
       };

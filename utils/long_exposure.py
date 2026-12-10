@@ -216,10 +216,27 @@ def integrate(img, tx, ty, roll, amp_px=30.0, roll_deg=0.0, mask=None):
     return acc / n
 
 
+def _torch_device():
+    try:
+        from .gpu_color import device as gc_device
+        return gc_device()
+    except Exception:
+        pass
+    try:
+        import comfy.model_management as mm
+        return mm.get_torch_device()
+    except Exception:
+        import torch
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
 def _torch_ok():
     try:
-        import torch
-        return torch.cuda.is_available()
+        return _torch_device().type != "cpu"
     except Exception:
         return False
 
@@ -234,25 +251,26 @@ def integrate_gpu(img, tx, ty, roll, amp_px=30.0, roll_deg=0.0, mask=None):
     import torch
     import torch.nn.functional as Fn
 
-    dev = "cuda"
+    dev = _torch_device()
     H, W = img.shape[:2]
-    t_img = torch.tensor(np.ascontiguousarray(img), dtype=torch.float32,
-                         device=dev).permute(2, 0, 1).unsqueeze(0)
+    t_img = torch.as_tensor(np.ascontiguousarray(img, dtype=np.float32),
+                            device=dev).permute(2, 0, 1).unsqueeze(0)
     yy, xx = torch.meshgrid(torch.arange(H, device=dev, dtype=torch.float32),
                             torch.arange(W, device=dev, dtype=torch.float32),
                             indexing="ij")
     cy, cx = (H - 1) / 2.0, (W - 1) / 2.0
     m_t = None
     if mask is not None:
-        m_t = torch.tensor(np.ascontiguousarray(mask), dtype=torch.float32, device=dev)
+        m_t = torch.as_tensor(np.ascontiguousarray(mask, dtype=np.float32), device=dev)
 
+    amp_f = float(amp_px)
     acc = torch.zeros_like(t_img)
     for k in range(len(tx)):
-        a = math.radians(float(roll_deg) * roll[k])
+        a = math.radians(float(roll_deg) * float(roll[k]))
         ca, sa = math.cos(a), math.sin(a)
         dy, dx = yy - cy, xx - cx
-        dsy = (cy + (sa * dx + ca * dy) + amp_px * ty[k]) - yy
-        dsx = (cx + (ca * dx - sa * dy) + amp_px * tx[k]) - xx
+        dsy = (cy + (sa * dx + ca * dy) + amp_f * float(ty[k])) - yy
+        dsx = (cx + (ca * dx - sa * dy) + amp_f * float(tx[k])) - xx
         if m_t is not None:
             dsy = dsy * m_t
             dsx = dsx * m_t

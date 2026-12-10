@@ -25,6 +25,8 @@
 // Pinned by tools/test_preset_ops.py: 220 preset x manual-value combinations
 // compared against the real nodes, bitwise, with 7 negative controls.
 
+import { api } from "../../scripts/api.js";
+
 const ROUTE = "/darkroom/grading_presets";
 
 let _data = null;
@@ -41,7 +43,7 @@ export function loadPresets(onReady) {
     // (headless module teeth, any non-document host), which a bare .catch()
     // would never see. Both paths degrade to "no preset data".
     try {
-      _pending = fetch(ROUTE)
+      _pending = api.fetchApi(ROUTE)
         .then((r) => {
           if (!r.ok) throw new Error("HTTP " + r.status);
           return r.json();

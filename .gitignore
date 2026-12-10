@@ -9,3 +9,7 @@ dist/
 build/
 test_data/
 tools/golden/
+_eyeball/
+_spike/
+_lens_mask_dryrun/
+_water_mask_dryrun/

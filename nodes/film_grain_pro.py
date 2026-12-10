@@ -10,6 +10,7 @@ heuristic Film Grain node as the quality tier. See:
 
 import torch
 
+from ..utils import gpu_color as gc
 from ..utils.grain_newson import render_film_grain
 
 
@@ -70,7 +71,7 @@ class FilmGrainPro:
         if strength <= 0.0:
             return (image,)
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = gc.device()
         print(f"[Darkroom] Film Grain Pro (Newson): size={grain_size} "
               f"strength={strength} var={radius_variation} color={color_grain} "
               f"N={monte_carlo_samples} on {device}")

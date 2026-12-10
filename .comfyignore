@@ -3,3 +3,7 @@ tools/
 docs/
 third_party/
 .github/
+_eyeball/
+_spike/
+_lens_mask_dryrun/
+_water_mask_dryrun/

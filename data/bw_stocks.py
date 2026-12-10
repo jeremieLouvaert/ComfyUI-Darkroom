@@ -10,7 +10,6 @@ known film characteristics for others.
 """
 
 from dataclasses import dataclass
-from typing import Tuple
 
 from .color_stocks import CurveParams
 

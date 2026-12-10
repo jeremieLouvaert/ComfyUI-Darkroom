@@ -16,18 +16,37 @@ def srgb_to_linear(img):
     ).astype(np.float32)
 
 
+def _torch_device():
+    try:
+        from .gpu_color import device as gc_device
+        return gc_device()
+    except Exception:
+        pass
+    try:
+        import comfy.model_management as mm
+        return mm.get_torch_device()
+    except Exception:
+        import torch
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
 def linear_to_srgb(img):
     """Apply sRGB gamma — convert scene-linear to display-referred.
 
-    Routes through torch on CUDA when available; the numpy path spends ~4 s
-    on a 51 MP image because np.power runs serial on CPU. GPU path is ~20x
-    faster. Falls back to numpy when torch/CUDA isn't usable so this stays
-    safe to call from any test harness.
+    Routes through torch on ComfyUI's GPU device (CUDA/MPS) when available;
+    the numpy path spends ~4 s on a 51 MP image because np.power runs serial
+    on CPU. GPU path is ~20x faster. Falls back to numpy when running on CPU
+    or when torch isn't usable so this stays safe to call from any test harness.
     """
     try:
         import torch
-        if torch.cuda.is_available():
-            t = torch.from_numpy(np.ascontiguousarray(img, dtype=np.float32)).cuda()
+        dev = _torch_device()
+        if dev.type != "cpu":
+            t = torch.from_numpy(np.ascontiguousarray(img, dtype=np.float32)).to(dev)
             t = torch.clamp(t, 0.0, 1.0)
             lo = t * 12.92
             hi = 1.055 * torch.pow(t, 1.0 / 2.4) - 0.055

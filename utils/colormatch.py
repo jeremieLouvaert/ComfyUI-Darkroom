@@ -14,25 +14,38 @@ Attribution: https://github.com/rajawski/gradia (MIT)
 from __future__ import annotations
 
 import numpy as np
-import cv2
+
+
+def _require_cv2():
+    try:
+        import cv2
+        return cv2
+    except ImportError as e:
+        raise RuntimeError(
+            "ColorMatch requires opencv-python. Install with: pip install opencv-python"
+        ) from e
 
 
 def _rgb_float_to_bgr_u8(rgb: np.ndarray) -> np.ndarray:
+    cv2 = _require_cv2()
     x = np.clip(rgb, 0.0, 1.0) * 255.0
     x = x.astype(np.uint8)
     return cv2.cvtColor(x, cv2.COLOR_RGB2BGR)
 
 
 def _bgr_u8_to_rgb_float(bgr_u8: np.ndarray) -> np.ndarray:
+    cv2 = _require_cv2()
     rgb = cv2.cvtColor(bgr_u8, cv2.COLOR_BGR2RGB)
     return rgb.astype(np.float32) / 255.0
 
 
 def _to_lab_u8(bgr_u8: np.ndarray) -> np.ndarray:
+    cv2 = _require_cv2()
     return cv2.cvtColor(bgr_u8, cv2.COLOR_BGR2LAB)
 
 
 def _from_lab_u8(lab_u8: np.ndarray) -> np.ndarray:
+    cv2 = _require_cv2()
     return cv2.cvtColor(lab_u8, cv2.COLOR_LAB2BGR)
 
 

@@ -594,17 +594,34 @@ def render(img, h_mm, field_width_mm, *, aperture_ratio=0.020, samples=32,
     return np.clip(acc, 0.0, 1.0)
 
 
+def _torch_device():
+    try:
+        from .gpu_color import device as gc_device
+        return gc_device()
+    except Exception:
+        pass
+    try:
+        import comfy.model_management as mm
+        return mm.get_torch_device()
+    except Exception:
+        import torch
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+
+
 def _torch_ok():
     try:
-        import torch
-        return torch.cuda.is_available()
+        return _torch_device().type != "cpu"
     except Exception:
         return False
 
 
 def _masked_offsets_gpu(h_mm, field_width_mm, m, ior=N_WATER, depth_scale=1.0):
     """
-    Declared seam, GPU engine (docs/water-mask-derivation.md §7.8): float32 CUDA
+    Declared seam, GPU engine (docs/water-mask-derivation.md §7.8): float32 GPU
     tensors, the literal op sequence `render_gpu` uses when a mask is present.
     Standalone (not a closure over `render_gpu`'s state) so it is callable without
     execute() and `render_gpu` calls it rather than inlining it (W5, per engine --
@@ -612,12 +629,12 @@ def _masked_offsets_gpu(h_mm, field_width_mm, m, ior=N_WATER, depth_scale=1.0):
     """
     import torch
 
-    dev = "cuda"
+    dev = _torch_device()
     H, W = h_mm.shape[0], h_mm.shape[1]
     mm_per_px = field_width_mm / W
-    hh = torch.tensor(np.ascontiguousarray(h_mm), dtype=torch.float32, device=dev)
-    h_s = torch.clamp(hh * depth_scale, min=0.0)
-    t_m = torch.tensor(np.ascontiguousarray(m), dtype=torch.float32, device=dev)
+    hh = torch.as_tensor(np.ascontiguousarray(h_mm, dtype=np.float32), device=dev)
+    h_s = torch.clamp(hh * float(depth_scale), min=0.0)
+    t_m = torch.as_tensor(np.ascontiguousarray(m, dtype=np.float32), device=dev)
 
     yy, xx = torch.meshgrid(torch.arange(H, device=dev, dtype=torch.float32),
                             torch.arange(W, device=dev, dtype=torch.float32),
@@ -678,15 +695,15 @@ def render_gpu(img, h_mm, field_width_mm, *, aperture_ratio=0.020, samples=32,
     import torch
     import torch.nn.functional as Fn
 
-    dev = "cuda"
+    dev = _torch_device()
     H, W = img.shape[:2]
     mm_per_px = field_width_mm / W
-    t_img = torch.tensor(np.ascontiguousarray(img), dtype=torch.float32,
-                         device=dev).permute(2, 0, 1).unsqueeze(0)
-    hh = torch.tensor(np.ascontiguousarray(h_mm), dtype=torch.float32, device=dev)
-    h_s = torch.clamp(hh * depth_scale, min=0.0)
+    t_img = torch.as_tensor(np.ascontiguousarray(img, dtype=np.float32),
+                            device=dev).permute(2, 0, 1).unsqueeze(0)
+    hh = torch.as_tensor(np.ascontiguousarray(h_mm, dtype=np.float32), device=dev)
+    h_s = torch.clamp(hh * float(depth_scale), min=0.0)
     t_m = (None if mask is None else
-           torch.tensor(np.ascontiguousarray(mask), dtype=torch.float32, device=dev))
+           torch.as_tensor(np.ascontiguousarray(mask, dtype=np.float32), device=dev))
 
     yy, xx = torch.meshgrid(torch.arange(H, device=dev, dtype=torch.float32),
                             torch.arange(W, device=dev, dtype=torch.float32),
@@ -721,7 +738,9 @@ def render_gpu(img, h_mm, field_width_mm, *, aperture_ratio=0.020, samples=32,
 
     gen = torch.Generator(device="cpu")
     gen.manual_seed(int(seed) & 0x7FFFFFFF)
-    rand = lambda: float(torch.rand(1, generator=gen))
+
+    def rand():
+        return float(torch.rand(1, generator=gen))
 
     iors = IOR_RGB if dispersion else (ior,)
     acc = torch.zeros_like(t_img)
@@ -772,8 +791,8 @@ def render_gpu(img, h_mm, field_width_mm, *, aperture_ratio=0.020, samples=32,
         R = R0 + (1.0 - R0) * (1.0 - torch.clamp(cos_i, 0.0, 1.0)) ** 5
         if t_m is not None:
             R = t_m * R          # Fresnel gate (§3/§7.6): m at the destination pixel.
-        env = torch.tensor(env_color, dtype=torch.float32,
-                           device=dev).view(1, 3, 1, 1) * env_strength
+        env = torch.as_tensor(np.asarray(env_color, dtype=np.float32),
+                              device=dev).view(1, 3, 1, 1) * float(env_strength)
         acc = (1.0 - R) * acc + R * env
     return torch.clamp(acc, 0.0, 1.0).squeeze(0).permute(1, 2, 0).cpu().numpy().astype(np.float64)
 

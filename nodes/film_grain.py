@@ -3,7 +3,7 @@ Film Grain node for ComfyUI-Darkroom.
 Luminance-dependent, multi-octave grain with ISO-based sizing.
 """
 
-from ..utils.color import luminance_rec709, blend
+from ..utils.color import luminance_rec709
 from ..utils.image import tensor_to_numpy_batch, numpy_batch_to_tensor
 from ..utils.grain import generate_grain, apply_grain
 

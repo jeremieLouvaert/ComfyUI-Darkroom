@@ -3,8 +3,8 @@ Color grading preset data for ComfyUI-Darkroom Wave 3.
 All presets are frozen dataclasses — immutable, shared across nodes.
 """
 
-from dataclasses import dataclass, field
-from typing import List, Tuple, Optional
+from dataclasses import dataclass
+from typing import Tuple
 
 
 # ---------------------------------------------------------------------------
