@@ -21,7 +21,25 @@ from ..utils.torch_ops import pixel_to_grid_coords, grid_sample_channel
 PRESET_NAMES = LENS_PROFILE_NAMES  # No "Custom" -- use individual nodes for that
 
 
-def _apply_lens_profile(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid, mode):
+def _channel_factors(r2, r, k1, k2, ca_shifts, max_r, auto_crop):
+    """Compound distortion and lateral CA before masking or sampling."""
+    distort = 1.0 + k1 * r2 + k2 * (r2 * r2)
+
+    def factor(ca):
+        if abs(ca) > 0.01:
+            return distort * (1.0 + (ca / max_r) * r)
+        return distort
+
+    # One zoom for RGB: fitting each channel separately would cancel
+    # some of the CA. Green's zero shift is always a candidate.
+    zoom = factor(max(ca_shifts)).amax().clamp_min(1.0) if auto_crop else None
+    for ca in ca_shifts:
+        total = factor(ca)
+        yield total / zoom if zoom is not None else total
+
+
+def _apply_lens_profile(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid, mode,
+                        auto_crop=False):
     """
     Apply combined lens correction on GPU: distortion + CA + vignette.
     Distortion and CA are compounded into a single grid_sample per channel.
@@ -38,7 +56,6 @@ def _apply_lens_profile(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid
     ny = (yy - cy) / cy
     nx = (xx - cx) / cx
     r2 = nx * nx + ny * ny
-    r4 = r2 * r2
     r = torch.sqrt(r2)
     max_r = math.sqrt(cx * cx + cy * cy)
 
@@ -47,22 +64,14 @@ def _apply_lens_profile(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid
     # Per-channel: each gets distortion + its own CA shift
     ca_shifts = [ca_r * scale, 0.0, ca_b * scale]
 
-    for c in range(3):
-        distort = 1.0 + k1 * r2 + k2 * r4
-
-        ca = ca_shifts[c]
-        if abs(ca) > 0.01:
-            ca_factor = 1.0 + (ca / max_r) * r
-            total_factor = distort * ca_factor
-        else:
-            total_factor = distort
-
+    factors = _channel_factors(r2, r, k1, k2, ca_shifts, max_r, auto_crop)
+    for c, total_factor in enumerate(factors):
         src_x = nx * total_factor * cx + cx
         src_y = ny * total_factor * cy + cy
 
         grid = pixel_to_grid_coords(src_y, src_x, h, w)
-        result[..., c] = grid_sample_channel(img[..., c], grid,
-                                             padding_mode='reflection')
+        result[..., c] = grid_sample_channel(
+            img[..., c], grid, padding_mode='border' if auto_crop else 'reflection')
 
     # Vignette
     if vignette_strength > 0.01:
@@ -110,7 +119,7 @@ def _prepare_masks(mask, batch, h, w, device, dtype):
     return masks
 
 
-def _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device):
+def _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device, auto_crop=False):
     """
     Declared seam (docs/lens-mask-derivation.md §5.3), per channel, from the
     COMPOUNDED total_factor = distort * ca_factor (never the individual
@@ -126,23 +135,14 @@ def _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device):
     ny = (yy - cy) / cy
     nx = (xx - cx) / cx
     r2 = nx * nx + ny * ny
-    r4 = r2 * r2
     r = torch.sqrt(r2)
     max_r = math.sqrt(cx * cx + cy * cy)
 
     ca_shifts = [ca_r * scale, 0.0, ca_b * scale]
 
     out = {}
-    for c in range(3):
-        distort = 1.0 + k1 * r2 + k2 * r4
-
-        ca = ca_shifts[c]
-        if abs(ca) > 0.01:
-            ca_factor = 1.0 + (ca / max_r) * r
-            total_factor = distort * ca_factor
-        else:
-            total_factor = distort
-
+    factors = _channel_factors(r2, r, k1, k2, ca_shifts, max_r, auto_crop)
+    for c, total_factor in enumerate(factors):
         src_x = nx * total_factor * cx + cx
         src_y = ny * total_factor * cy + cy
 
@@ -156,7 +156,8 @@ def _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device):
     return out
 
 
-def _apply_lens_profile_masked(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid, mode, m):
+def _apply_lens_profile_masked(img, k1, k2, ca_r, ca_b, vignette_strength, vignette_mid,
+                               mode, m, auto_crop=False):
     """
     Masked Lens Profile (§2c): geometric distortion+CA masked via the
     universal D-form (per-channel seam _masked_coords_lp); the vignette is
@@ -171,13 +172,13 @@ def _apply_lens_profile_masked(img, k1, k2, ca_r, ca_b, vignette_strength, vigne
     device = img.device
     cy, cx = h / 2.0, w / 2.0
 
-    coords = _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device)
+    coords = _masked_coords_lp(h, w, k1, k2, ca_r, ca_b, m, device, auto_crop)
     result = img.clone()
 
     for c, (_, _, src_y_m, src_x_m) in coords.items():
         grid = pixel_to_grid_coords(src_y_m, src_x_m, h, w)
-        result[..., c] = grid_sample_channel(img[..., c], grid,
-                                             padding_mode='reflection')
+        result[..., c] = grid_sample_channel(
+            img[..., c], grid, padding_mode='border' if auto_crop else 'reflection')
 
     # Vignette, gated by the same mask (§2c). r2 recomputed at destination.
     if vignette_strength > 0.01:
@@ -231,6 +232,11 @@ class LensProfile:
                                "leaves pixels untouched. In Correct mode, corrections that clip to white "
                                "are unaffected by the mask where they clip."
                 }),
+                "auto_crop": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": "Zoom in to avoid mirrored edges while keeping the output size. "
+                               "Turn off to restore the original framing and reflected edges."
+                }),
             }
         }
 
@@ -239,7 +245,9 @@ class LensProfile:
     FUNCTION = "execute"
     CATEGORY = "AKURATE/Darkroom/Lens"
 
-    def execute(self, image, lens, mode, strength=1.0, mask=None):
+    # New widgets enable auto crop. Older API prompts omit the field and
+    # must retain the exact original framing and sampling (I1).
+    def execute(self, image, lens, mode, strength=1.0, mask=None, auto_crop=False):
         if strength < 0.01 or lens not in LENS_PROFILES_FLAT:
             return (image,)
 
@@ -264,12 +272,13 @@ class LensProfile:
         for i in range(image.shape[0]):
             if masks is None:
                 results.append(
-                    _apply_lens_profile(image[i], k1, k2, ca_r, ca_b, vig, vig_mid, mode)
+                    _apply_lens_profile(image[i], k1, k2, ca_r, ca_b, vig, vig_mid, mode,
+                                        auto_crop)
                 )
             else:
                 results.append(
                     _apply_lens_profile_masked(image[i], k1, k2, ca_r, ca_b, vig, vig_mid,
-                                               mode, masks[i])
+                                               mode, masks[i], auto_crop)
                 )
 
         return (torch.stack(results, dim=0),)

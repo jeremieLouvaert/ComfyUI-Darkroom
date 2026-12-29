@@ -23,6 +23,7 @@ their public API (`execute()`) and their declared private seams (spec Sec.5.3).
   I12  mask values clamp to [0, 1]
   I13  cross-engine resize agreement (torch bilinear acT vs scipy zoom nearest)
   I14  Long Exposure resize fix: no dead edge strip after upscaling a mask
+  I15  Lens Profile auto crop keeps RGB in frame with or without a mask
   NC   a negative control threaded through every invariant above, each MUST fire
 
 Run:
@@ -1263,6 +1264,44 @@ def i14():
 
 
 run_block("I14  Long Exposure resize fix: no dead edge strip", i14)
+
+
+def i15_lp_edges():
+    # #4: a ramp turns back on itself at the left edge under reflection.
+    # Border padding alone would still leave a flat strip.
+    h, w = 384, 640
+    img = torch.linspace(0, 1, w).view(1, 1, w, 1).expand(1, h, w, 3)
+    lens = "Fujifilm / Fujifilm GF 110mm f/2 R LM WR"
+    node = LPmod.LensProfile()
+    args = dict(lens=lens, mode="Add Aberrations", strength=0.3)
+    legacy, = node.execute(img, **args)
+    must_fail("I15 NC reflected ramp rises at the edge", bool((legacy[0, 0, 1] > legacy[0, 0, 0]).all()))
+    auto = node.INPUT_TYPES()["optional"]["auto_crop"][1]["default"]
+    cropped, = node.execute(img, **args, auto_crop=auto)
+    check("I15 RGB ramps rise through the corner", bool((cropped[0, 0, 1:6] > cropped[0, 0, :5]).all()))
+    ones, = node.execute(img, **args, auto_crop=auto, mask=torch.ones(h, w))
+    check("I15 full mask matches auto crop", torch.allclose(ones, cropped, rtol=0, atol=TAU4))
+    half = hard_half_mask(h, w)
+    masked, = node.execute(img, **args, auto_crop=auto, mask=half)
+    check("I15 auto crop leaves unmasked pixels untouched",
+          torch.equal(masked[:, :, :w // 2], img[:, :, :w // 2]))
+    off, = node.execute(img, **args, auto_crop=False)
+    check("I15 explicit off matches omitted input", torch.equal(off, legacy))
+
+    # CA alone can push either red or blue outside. The outward channel
+    # reaches the corner and green moves inward under the SAME zoom.
+    for ca_r, ca_b, outer in ((-2.0, 3.0, 2), (2.0, -3.0, 0)):
+        coords = LPmod._masked_coords_lp(h, w, 0.0, 0.0, ca_r, ca_b, half,
+                                         img.device, auto_crop=True)
+        inside = all(axis.min() >= 0 and axis.max() <= size - 1
+                     for channel in coords.values()
+                     for axis, size in zip(channel, (h, w, h, w)))
+        check(f"I15 all source and masked coordinates in frame (outer={outer})", inside)
+        check(f"I15 shared zoom preserves CA (outer={outer})",
+              coords[outer][1][0, 0] == 0 and coords[1][1][0, 0] > 0)
+
+
+run_block("I15  Lens Profile auto crop", i15_lp_edges)
 
 
 # =============================================================================
